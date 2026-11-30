@@ -288,7 +288,7 @@ def estimate_days_until_threshold(current_stock, daily_change, threshold):
     return int(math.ceil(raw_days))
 
 
-def predict_restock(csv_file, threshold=RESTOCK_THRESHOLD, days_ahead=1, json_output=False, delimiter=",", lookback_points=None, lead_time_days=None, max_rows=None, timeline_days=None, duplicate_days="mean", encoding="utf-8", max_bytes=None, expected_sha256=None, skip_initial_space=False, column_map=None):
+def predict_restock(csv_file, threshold=RESTOCK_THRESHOLD, days_ahead=1, json_output=False, delimiter=",", lookback_points=None, lead_time_days=None, max_rows=None, timeline_days=None, duplicate_days="mean", encoding="utf-8", max_bytes=None, expected_sha256=None, skip_initial_space=False, column_map=None, safety_stock=0.0):
     """Print the forecast and return a structured summary for downstream use."""
     if duplicate_days not in ("mean", "last", "error"):
         print("duplicate_days must be mean, last, or error.")
@@ -303,6 +303,15 @@ def predict_restock(csv_file, threshold=RESTOCK_THRESHOLD, days_ahead=1, json_ou
         return None
     if threshold < 0:
         print("❌ Restock threshold must be a finite, non-negative number.")
+        return None
+    base_threshold = threshold
+    try:
+        safety_stock = _finite_number(safety_stock, "Safety stock")
+        if safety_stock < 0 or not math.isfinite(threshold + safety_stock):
+            raise ValueError("Safety stock must be non-negative and keep the effective threshold finite.")
+        threshold += safety_stock
+    except ValueError as exc:
+        print(str(exc))
         return None
     if not isinstance(days_ahead, int) or isinstance(days_ahead, bool) or days_ahead < 1:
         print("❌ Forecast horizon must be a positive whole number of days.")
@@ -404,6 +413,8 @@ def predict_restock(csv_file, threshold=RESTOCK_THRESHOLD, days_ahead=1, json_ou
             "available_history_points": int(available_history_points),
         }
 
+        if safety_stock:
+            summary.update(base_restock_threshold=float(base_threshold), safety_stock=float(safety_stock))
         if duplicate_days != "mean":
             summary["duplicate_day_policy"] = duplicate_days
         if timeline_days is not None:
@@ -500,6 +511,7 @@ def main(argv=None):
     parser.add_argument("--expect-input-sha256", help="Require the main CSV input to match this SHA-256 of decompressed bytes")
     parser.add_argument("--skip-initial-space", action="store_true", help="Ignore spaces after delimiters consistently in headers and data")
     parser.add_argument("--rename-column", action="append", default=[], metavar="SOURCE=TARGET", help="Map supplier column names to canonical names; repeatable")
+    parser.add_argument("--safety-stock", type=float, default=0.0, help="Add this non-negative stock buffer to the planning threshold")
     args = parser.parse_args(argv)
     args.column_map = {}
     for specification in args.rename_column:
@@ -535,6 +547,8 @@ def main(argv=None):
         options["skip_initial_space"] = True
     if args.column_map:
         options["column_map"] = args.column_map
+    if args.safety_stock != 0.0:
+        options["safety_stock"] = args.safety_stock
     if args.max_input_rows is not None:
         options["max_rows"] = args.max_input_rows
     if delimiter != ",":
