@@ -141,7 +141,9 @@ def _rename_input_columns(frame, column_map):
     return frame
 
 
-def _read_csv_input(csv_file, delimiter=",", max_rows=None, encoding="utf-8", max_bytes=None, expected_sha256=None, skip_initial_space=False, column_map=None, quotechar=chr(34), **options):
+def _read_csv_input(csv_file, delimiter=",", max_rows=None, encoding="utf-8", max_bytes=None, expected_sha256=None, skip_initial_space=False, column_map=None, quotechar=chr(34), decimal=".", **options):
+    if decimal not in (".", ","):
+        raise ValueError("decimal must be a dot or comma.")
     if quotechar not in (chr(34), chr(39)):
         raise ValueError("quotechar must be a single or double quote.")
     column_map = _validate_column_map(column_map)
@@ -178,7 +180,7 @@ def _read_csv_input(csv_file, delimiter=",", max_rows=None, encoding="utf-8", ma
             csv_file = _snapshot_csv_input(csv_file, max_bytes, encoding)
         _reject_duplicate_headers(csv_file, delimiter, encoding=encoding, skip_initial_space=skip_initial_space, max_rows=max_rows, quotechar=quotechar)
         try:
-            frame = pd.read_csv(csv_file, **({"quotechar": quotechar} if quotechar != chr(34) else {}), **({"skipinitialspace": True} if skip_initial_space else {}), **({"encoding": encoding} if encoding != "utf-8" else {}), **options, **({"sep": delimiter} if delimiter != "," else {}))
+            frame = pd.read_csv(csv_file, **({"decimal": decimal} if decimal != "." else {}), **({"quotechar": quotechar} if quotechar != chr(34) else {}), **({"skipinitialspace": True} if skip_initial_space else {}), **({"encoding": encoding} if encoding != "utf-8" else {}), **options, **({"sep": delimiter} if delimiter != "," else {}))
         except (EOFError, lzma.LZMAError, zlib.error, csv.Error) as exc:
             raise ValueError("CSV input is corrupt or incomplete, or its header exceeds parser limits.") from exc
         frame = _rename_input_columns(frame, column_map)
@@ -367,7 +369,7 @@ def estimate_days_until_threshold(current_stock, daily_change, threshold):
     return int(math.ceil(raw_days))
 
 
-def predict_restock(csv_file, threshold=RESTOCK_THRESHOLD, days_ahead=1, json_output=False, delimiter=",", lookback_points=None, lead_time_days=None, max_rows=None, timeline_days=None, duplicate_days="mean", encoding="utf-8", max_bytes=None, expected_sha256=None, skip_initial_space=False, column_map=None, safety_stock=0.0, quotechar=chr(34)):
+def predict_restock(csv_file, threshold=RESTOCK_THRESHOLD, days_ahead=1, json_output=False, delimiter=",", lookback_points=None, lead_time_days=None, max_rows=None, timeline_days=None, duplicate_days="mean", encoding="utf-8", max_bytes=None, expected_sha256=None, skip_initial_space=False, column_map=None, safety_stock=0.0, quotechar=chr(34), decimal="."):
     """Print the forecast and return a structured summary for downstream use."""
     if duplicate_days not in ("mean", "last", "error"):
         print("duplicate_days must be mean, last, or error.")
@@ -403,7 +405,7 @@ def predict_restock(csv_file, threshold=RESTOCK_THRESHOLD, days_ahead=1, json_ou
         print("Lead time must be a non-negative whole number within the supported day range.")
         return None
     try:
-        df = _read_csv_input(csv_file, delimiter, **({"quotechar": quotechar} if quotechar != chr(34) else {}), **({"column_map": column_map} if column_map is not None else {}), **({"skip_initial_space": True} if skip_initial_space else {}), **({"expected_sha256": expected_sha256} if expected_sha256 is not None else {}), **({"max_bytes": max_bytes} if max_bytes is not None else {}), **({"encoding": encoding} if encoding != "utf-8" else {}), **({"max_rows": max_rows} if max_rows is not None else {}))
+        df = _read_csv_input(csv_file, delimiter, **({"decimal": decimal} if decimal != "." else {}), **({"quotechar": quotechar} if quotechar != chr(34) else {}), **({"column_map": column_map} if column_map is not None else {}), **({"skip_initial_space": True} if skip_initial_space else {}), **({"expected_sha256": expected_sha256} if expected_sha256 is not None else {}), **({"max_bytes": max_bytes} if max_bytes is not None else {}), **({"encoding": encoding} if encoding != "utf-8" else {}), **({"max_rows": max_rows} if max_rows is not None else {}))
 
         required_columns = {"day", "stock_left"}
         if not required_columns.issubset(df.columns):
@@ -592,6 +594,7 @@ def main(argv=None):
     parser.add_argument("--rename-column", action="append", default=[], metavar="SOURCE=TARGET", help="Map supplier column names to canonical names; repeatable")
     parser.add_argument("--safety-stock", type=float, default=0.0, help="Add this non-negative stock buffer to the planning threshold")
     parser.add_argument("--quotechar", choices=(chr(34),chr(39)), default=chr(34), help="Input CSV quoting character; output dialect is unchanged")
+    parser.add_argument("--decimal", choices=(".",","), default=".", help="Numeric decimal mark used by the input CSV")
     args = parser.parse_args(argv)
     args.column_map = {}
     for specification in args.rename_column:
@@ -625,6 +628,8 @@ def main(argv=None):
         options["expected_sha256"] = args.expect_input_sha256
     if args.skip_initial_space:
         options["skip_initial_space"] = True
+    if args.decimal != ".":
+        options["decimal"] = args.decimal
     if args.quotechar != chr(34):
         options["quotechar"] = args.quotechar
     if args.column_map:
